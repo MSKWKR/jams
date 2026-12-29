@@ -1,0 +1,81 @@
+name: jams
+x-common: &common
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+x-restricted: &restricted
+  <<: *common
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp:size=128m,noexec,nosuid"]
+  mem_limit: 192m
+  cpus: 1.0
+
+services:
+  jams:
+    <<: *restricted
+    image: ${JAMS_IMAGE:-jams-server:local}
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    mem_limit: 1g
+    cpus: 2.0
+    networks: [backend]
+    environment:
+      JAMS_PUBLIC_ORIGIN: ${JAMS_PUBLIC_ORIGIN:?Set your full tailnet HTTPS origin}
+      JAMS_ACOUSTID_KEY: ${JAMS_ACOUSTID_KEY:-}
+      JAMS_JEV_MODEL: ${JAMS_JEV_MODEL:-typesafe/jev-1.16}
+      JAMS_OPENROUTER_API_KEY: ${JAMS_OPENROUTER_API_KEY:-}
+      JAMS_METADATA_USER_AGENT: ${JAMS_METADATA_USER_AGENT:-JAMS/1.0 audio catalog}
+    volumes:
+      - type: bind
+        source: ${JAMS_DATA_DIR:?Set JAMS_DATA_DIR}
+        target: /data
+        bind: {create_host_path: false}
+      - staging:/staging
+  crawler:
+    <<: *restricted
+    image: ${JAMS_CRAWLER_IMAGE:-jams-crawler:local}
+    build:
+      context: .
+      dockerfile: crawler/Dockerfile
+    networks: [restricted]
+    environment:
+      HTTPS_PROXY: http://egress:3128
+    volumes: [staging:/staging]
+    depends_on:
+      jams: {condition: service_healthy}
+      egress: {condition: service_started}
+  egress:
+    <<: *restricted
+    image: ${JAMS_CRAWLER_IMAGE:-jams-crawler:local}
+    command: ["python", "proxy.py"]
+    networks: [restricted, outbound]
+  tailscale:
+    <<: *common
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    networks: [backend]
+    mem_limit: 256m
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?Set TS_AUTHKEY}
+      TS_HOSTNAME: ${TS_HOSTNAME:-jams}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /serve/tailscale-serve.json
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./deploy:/serve:ro
+    depends_on:
+      jams: {condition: service_healthy}
+networks:
+  backend: {}
+  restricted: {internal: true}
+  outbound: {}
+volumes:
+  staging: {}
+  tailscale-state: {}

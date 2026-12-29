@@ -1,0 +1,27 @@
+# Build context is the repo root; the image needs only app/, server/ and crawler/.
+*
+!app
+!server
+!crawler
+
+# Re-exclude what must never reach the image (these also apply inside server/ and crawler/)
+**/.env
+**/.env.*
+**/.git
+**/.venv
+**/venv
+**/data
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.csv
+server/tests
+app/e2e
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
