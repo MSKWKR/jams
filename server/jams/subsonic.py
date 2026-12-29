@@ -233,6 +233,12 @@ def _same(left: str, right: str) -> bool:
     return hmac.compare_digest(left.encode(), right.encode())
 
 
+def _subsonic_challenge(device_val: str, salt: str) -> str:
+    # Subsonic API 1.13+ requires MD5(app_credential + salt) for token auth (t & s).
+    # App credentials are random server-generated values; user account passwords use scrypt.
+    return hashlib.md5((device_val + salt).encode(), usedforsecurity=False).hexdigest()
+
+
 def _authenticate(db: sqlite3.Connection, params: Params, peer: object) -> sqlite3.Row:
     username, password, token, salt, key = (
         params.get(field) for field in ("u", "p", "t", "s", "apiKey")
@@ -261,22 +267,22 @@ def _authenticate(db: sqlite3.Connection, params: Params, peer: object) -> sqlit
             except ValueError:
                 _failed_auth_limit.allow(attempt_bucket)
                 raise ProtocolError(40, "Invalid credentials") from None
-        credentials = db.execute(
-            """SELECT u.id, u.username, a.password
+        app_entries = db.execute(
+            """SELECT u.id, u.username, a.password AS stored_val
                FROM app_passwords a JOIN users u ON u.id=a.user_id
                WHERE u.username=? COLLATE NOCASE
                AND a.revoked_at IS NULL AND u.revoked_at IS NULL""",
             (username,),
         )
         authenticated = None
-        for row in credentials:
-            expected = row["password"]
-            provided = password
+        for row in app_entries:
+            stored_val = row["stored_val"]
             if token:
-                expected = hashlib.md5(
-                    (expected + salt).encode(), usedforsecurity=False
-                ).hexdigest()
+                expected = _subsonic_challenge(stored_val, salt)
                 provided = token.lower()
+            else:
+                expected = stored_val
+                provided = password
             if _same(provided, expected):
                 authenticated = row
         if authenticated is not None:

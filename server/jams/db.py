@@ -159,7 +159,9 @@ DB = Annotated[Connection, Depends(get_db)]
 def media_path(data_dir: Path, filename: str | None) -> Path | None:
     if not filename:
         return None
-    path = (data_dir / filename).resolve()
-    if path.is_relative_to(data_dir.resolve()) and path.is_file():
-        return path
-    return None
+    root = os.path.realpath(data_dir)
+    candidate = os.path.realpath(os.path.join(root, filename))
+    if not candidate.startswith(root + os.sep):
+        return None
+    path = Path(candidate)
+    return path if path.is_file() else None

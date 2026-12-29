@@ -18,8 +18,9 @@ const records = [
   ['Night Bus', 'Low Harbor', 'Interchange', 'Ambient', 179],
   ['Daylight', 'Lio Sun', 'Summer Fruit', 'Indie Pop', 258],
 ] as const
-const key = 'jams.demo.v1'
-export function seed(): State {
+const key = 'jams.demo.v2'
+type DemoStore = Omit<State, 'app_passwords'> & { players: { id: number; name: string }[] }
+export function seed(): DemoStore {
   const names = Array.from(new Set<string>(records.map((r) => r[1])))
   const tracks = records.map(([title, artist, album, genre, duration], i): Track => ({
     id: i + 1,
@@ -51,7 +52,7 @@ export function seed(): State {
       { id: 2, name: 'Sunday Morning', track_ids: [16, 14] },
       { id: 3, name: 'Deep Focus', track_ids: [12, 15, 14] },
     ],
-    app_passwords: [],
+    players: [],
     submissions: [],
     admin: {
       invites: [],
@@ -83,7 +84,7 @@ export function seed(): State {
     },
   }
 }
-export function change(s: State, path: string, b: Record<string, unknown>): Result {
+export function change(s: DemoStore, path: string, b: Record<string, unknown>): Result {
   const [area, target, action] = path.split('/')
   const id = Number(target),
     admin = s.admin!
@@ -149,9 +150,9 @@ export function change(s: State, path: string, b: Record<string, unknown>): Resu
     s.submissions.unshift(entry)
     admin.submissions.unshift(entry)
   } else if (area === 'app-passwords') {
-    if (id) s.app_passwords = s.app_passwords.filter((p) => p.id !== id)
+    if (id) s.players = s.players.filter((p) => p.id !== id)
     else {
-      s.app_passwords.push({ id: next, name: String(b.name) })
+      s.players.push({ id: next, name: String(b.name) })
       return { password: 'DEMO-ONLY-' + next }
     }
   } else if (target === 'submissions') {
@@ -204,13 +205,19 @@ export function change(s: State, path: string, b: Record<string, unknown>): Resu
   else throw Error('Unknown demo operation')
   return {}
 }
-export function request(path: string, body?: Body) {
+export function request(path: string, body?: Body): State | Result {
   if (path === 'reset') localStorage.removeItem(key)
-  const s: State = JSON.parse(localStorage.getItem(key) || 'null') || seed()
-  const result =
-    body && path !== 'reset'
-      ? change(s, path, body instanceof FormData ? { title: (body.get('file') as File).name } : body)
-      : s
+  const s: DemoStore = JSON.parse(localStorage.getItem(key) || 'null') || seed()
+  if (body && path !== 'reset') {
+    const result = change(
+      s,
+      path,
+      body instanceof FormData ? { title: (body.get('file') as File).name } : body,
+    )
+    localStorage.setItem(key, JSON.stringify(s))
+    return result
+  }
   localStorage.setItem(key, JSON.stringify(s))
-  return result
+  const { players, ...rest } = s
+  return { ...rest, app_passwords: players }
 }

@@ -8,16 +8,41 @@ from getpass import getpass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from . import api, auth
-from .db import connect, initialize, media_path
+from .db import connect, initialize
 
 DEFAULT_STATIC = Path(__file__).resolve().parents[2] / "app" / "dist"
 UPLOAD_MAX = 65 * 1024 * 1024
 JSON_MAX = 128 * 1024
+
+
+class WebApp(StaticFiles):
+    def __init__(self, directory: Path) -> None:
+        super().__init__(directory=directory, html=True, check_dir=False)
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        if path.split("/", 1)[0] in {"api", "rest", "health"}:
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == 404 and "." not in path.rsplit("/", 1)[-1]:
+                response = await super().get_response("index.html", scope)
+            else:
+                raise
+        if response.status_code == 200:
+            hashed = Path(path).parts[:1] == ("assets",)
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable" if hashed else "no-cache"
+            )
+        return response
 
 
 def data_directory() -> Path:
@@ -105,21 +130,7 @@ def create_app(
     def health() -> dict:
         return {"ok": True}
 
-    @app.api_route("/{asset_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
-    def frontend(asset_path: str) -> FileResponse:
-        if asset_path.split("/", 1)[0] in {"api", "rest", "health"}:
-            raise HTTPException(404, "Not found")
-        asset = media_path(static, asset_path)
-        if asset is None and not Path(asset_path).suffix:
-            asset = media_path(static, "index.html")
-        if asset is None:
-            raise HTTPException(404, "Not found")
-        cache = (
-            "public, max-age=31536000, immutable"
-            if asset_path.startswith("assets/")
-            else "no-cache"
-        )
-        return FileResponse(asset, headers={"Cache-Control": cache})
+    app.mount("/", WebApp(static))
 
     return app
 
